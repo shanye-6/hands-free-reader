@@ -116,3 +116,16 @@ lib/signals.mjs     metrics -> UI packet normalization + demo simulator
 public/index.html   consent gate, reader, signal panel, gesture logic
 ARTICLE_OUTLINE.md  DEV submission outline
 ```
+
+## Troubleshooting: zero face/cardio packets on headless Linux
+
+The expression, blink, and cardio models need a Vulkan compute device.
+On a headless/cloud Linux box without a GPU they may silently emit zero
+packets while breathing still works. Install software rendering:
+
+```bash
+sudo apt-get install -y mesa-vulkan-drivers   # provides llvmpipe
+```
+
+Verified in GitHub Codespaces: before, only breathing packets; after,
+blink/expression/pulse all streamed from the same recorded video.
