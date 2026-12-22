@@ -1,0 +1,1 @@
+{"description":"Hands-free reader controlled by Presage SmartSpectra signals: double-blink turns the page, a held smile pauses, fast breathing slows the scroll.","engines":{"node":">=20"},"name":"hands-free-page-turner","private":true,"scripts":{"start":"node server.mjs"},"type":"module","version":"0.1.0","dependencies":{"@smartspectra/node-sdk":"^3.5.0"}}
