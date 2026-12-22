@@ -1,0 +1,20 @@
+# Secrets — API key lives in the environment / Secure Vault, never in git
+.env
+.env.*
+!.env.example
+
+# Dependencies (SDK native runtime is a few hundred MB; install locally)
+node_modules/
+
+# User recordings and video assets — the consented face video must never
+# be committed or published; demo output is added deliberately, not by glob
+*.mp4
+*.mov
+*.webm
+*.mkv
+videos/
+recordings/
+
+# Local noise
+.DS_Store
+*.log
