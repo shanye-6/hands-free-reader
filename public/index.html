@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hands-Free Page Turner — blink to turn, smile to pause</title>
+<style>
+  :root { color-scheme: light dark; --accent:#0b7285; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin:0; display:flex; flex-direction:column; height:100vh; }
+  header { display:flex; gap:1rem; align-items:center; padding:.6rem 1rem; border-bottom:1px solid #8884; flex-wrap:wrap; }
+  header h1 { font-size:1.05rem; margin:0; }
+  .badge { padding:.15rem .6rem; border-radius:999px; font-size:.8rem; font-weight:600; }
+  .badge.demo { background:#fef3c7; color:var(--warn); border:1px solid var(--warn); }
+  .badge.live { background:#d3f9d8; color:#087f5b; border:1px solid #087f5b; }
+  .badge.stopped { background:#e9ecef; color:#495057; border:1px solid #adb5bd; }
+  button { font:inherit; padding:.4rem .9rem; border-radius:.5rem; border:1px solid #8888; cursor:pointer; background:transparent; color:inherit; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { flex:1; display:grid; grid-template-columns: 1fr 320px; min-height:0; }
+  #readerWrap { position:relative; overflow:hidden; }
+  #reader { height:100%; overflow-y:auto; padding:2rem clamp(1rem,6vw,5rem); scroll-behavior:smooth; }
+  #reader h2 { margin-top:2.2rem; }
+  #reader p, #reader li { font-size:1.25rem; line-height:1.75; }
+  #pausedBanner { position:absolute; top:.8rem; left:50%; transform:translateX(-50%);
+    background:#000a; color:#fff; padding:.3rem 1rem; border-radius:999px; display:none; }
+  aside { border-left:1px solid #8884; padding:1rem; overflow-y:auto; }
+  aside h2 { font-size:.95rem; margin:.4rem 0; }
+  .stat { display:flex; justify-content:space-between; padding:.35rem 0; border-bottom:1px dashed #8883; }
+  #breathCanvas { width:100%; height:90px; background:#8881; border-radius:.5rem; }
+  #eventLog { font-size:.85rem; padding-left:1.1rem; }
+  #consent { position:fixed; inset:0; background:#000b; display:flex; align-items:center; justify-content:center; z-index:10; }
+  #consent .card { background:Canvas; color:CanvasText; max-width:560px; margin:1rem; padding:1.6rem; border-radius:1rem; }
+  #consent li { margin:.45rem 0; line-height:1.5; }
+  .hint { font-size:.9rem; opacity:.85; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } aside { border-left:none; border-top:1px solid #8884; } }
+</style>
+</head>
+<body>
+
+<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consentTitle">
+  <div class="card">
+    <h2 id="consentTitle">Camera consent</h2>
+    <p>This reader can be controlled hands-free using Presage SmartSpectra
+       signals (blinking, facial expression, breathing) measured from a camera.</p>
+    <ul>
+      <li><strong>Local processing.</strong> Frames are processed on this
+          machine by the SmartSpectra SDK. This app does not upload, record,
+          or store video.</li>
+      <li><strong>What leaves the device:</strong> the SDK contacts Presage
+          only to validate the API key. SDK telemetry is disabled in this app.
+          No frames or signal values are sent by this app.</li>
+      <li><strong>You are in control.</strong> Nothing starts until you agree.
+          The “Stop camera” button ends the session immediately.</li>
+      <li><strong>Not a medical tool.</strong> Signals only drive page
+          controls. No diagnosis, treatment, or health claims.</li>
+      <li id="demoNote" hidden><strong>Demo mode:</strong> no API key is
+          configured, so signals are simulated and labelled “DEMO MODE”.
+          No camera is used.</li>
+    </ul>
+    <button id="agreeBtn" class="primary">I agree — start</button>
+    <button id="declineBtn">No thanks (read manually)</button>
+  </div>
+</div>
+
+<header>
+  <h1>Hands-Free Page Turner</h1>
+  <span id="modeBadge" class="badge stopped">STOPPED</span>
+  <span class="hint">Double-blink: next page · Smile (hold): pause/resume · Fast breathing: auto slow-down</span>
+  <span style="flex:1"></span>
+  <label class="hint">Text
+    <select id="docSelect">
+      <option value="recipe">Recipe</option>
+      <option value="score">Sheet music notes</option>
+      <option value="teleprompter">Teleprompter</option>
+    </select>
+  </label>
+  <button id="stopBtn">Stop camera</button>
+</header>
+
+<main>
+  <section id="readerWrap">
+    <div id="pausedBanner">Paused — smile to resume</div>
+    <article id="reader" tabindex="0"></article>
+  </section>
+  <aside>
+    <h2>Live signals</h2>
+    <div class="stat"><span>Blinks</span><strong id="blinkCount">0</strong></div>
+    <div class="stat"><span>Expression</span><strong id="expression">—</strong></div>
+    <div class="stat"><span>Breathing rate</span><strong id="breathRate">—</strong></div>
+    <div class="stat"><span>Pulse rate</span><strong id="pulseRate">—</strong></div>
+    <div class="stat"><span>Scroll speed</span><strong id="scrollSpeed">1.0×</strong></div>
+    <div class="stat"><span>Status</span><strong id="status">waiting for consent</strong></div>
+    <h2>Breathing trace</h2>
+    <canvas id="breathCanvas" width="560" height="180"></canvas>
+    <h2>Gesture events</h2>
+    <ul id="eventLog"></ul>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const DOCS = {
+  recipe: `<h2>Tomato Egg Stir-Fry (hands covered in flour edition)</h2>
+    <p>Serves two. You will need four eggs, three ripe tomatoes, a knob of
+    ginger, spring onions, sugar, salt, and a splash of Shaoxing wine.</p>
+    <h2>Step 1 — Prep</h2><p>Beat the eggs with a pinch of salt until the
+    yolks and whites are fully combined. Cut the tomatoes into wedges and
+    slice the ginger into thin coins. Keep everything within arm's reach;
+    once the wok is hot there is no time to wash your hands and scroll.</p>
+    <h2>Step 2 — Eggs first</h2><p>Heat oil until it shimmers. Pour in the
+    eggs and let them set for ten seconds before folding gently. They should
+    stay soft and glossy. Slide them out onto a warm plate.</p>
+    <h2>Step 3 — Tomatoes</h2><p>Same wok, a little more oil. Ginger first,
+    then tomatoes with a teaspoon of sugar. Cook until the wedges slump and
+    release their juice, about three minutes. Season with salt.</p>
+    <h2>Step 4 — Combine</h2><p>Return the eggs, fold twice, add the wine
+    around the edge of the wok. Scatter spring onions. Serve over rice
+    immediately. If the sauce looks thin, thirty more seconds of heat will
+    bring it together.</p>
+    <h2>Notes</h2><p>A pinch of white pepper at the end is optional but
+    lovely. Leftovers keep one day in the fridge; reheat gently so the eggs
+    do not toughen.</p>`,
+  score: `<h2>Practice notes — Chopin, Nocturne in E-flat major</h2>
+    <p>Bars 1–4: left hand keeps the wide arpeggios even and quiet; the
+    melody should float above them, never pushed.</p>
+    <h2>Phrasing</h2><p>Breathe with the phrase, not against it. The turn in
+    bar 7 wants a slight hesitation, then release. Pedal changes on every
+    harmony change; half-pedal through the chromatic passing notes.</p>
+    <h2>Middle section</h2><p>Keep the inner voices audible. Practice hands
+    separately at half tempo, then together with the metronome on beats one
+    and three only.</p>
+    <h2>Ending</h2><p>The final cadenza is a whisper, not a flourish. Let
+    the last chord decay fully before lifting your hands.</p>`,
+  teleprompter: `<h2>Welcome</h2><p>Good evening, and thank you all for
+    being here tonight. It means a great deal to see so many familiar faces
+    in one room.</p>
+    <h2>Why we gathered</h2><p>Three years ago this project was a sketch on
+    a whiteboard. Tonight it belongs to everyone who believed in it early,
+    argued with it honestly, and made it better.</p>
+    <h2>Thank you</h2><p>To the team, to our families, and to the community
+    that tested every rough version: thank you. Now, let's celebrate.</p>`,
+};
+$('reader').innerHTML = DOCS.recipe;
+$('docSelect').addEventListener('change', (e) => {
+  $('reader').innerHTML = DOCS[e.target.value];
+  $('reader').scrollTop = 0;
+});
+
+// ---- reader auto-scroll -------------------------------------------------
+let paused = false;
+let speedFactor = 1;
+let lastFrame = performance.now();
+function scrollLoop(now) {
+  const dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  if (!paused) $('reader').scrollTop += 28 * speedFactor * dt; // ~28 px/s base
+  requestAnimationFrame(scrollLoop);
+}
+requestAnimationFrame(scrollLoop);
+
+function setPaused(value, why) {
+  paused = value;
+  $('pausedBanner').style.display = paused ? 'block' : 'none';
+  logEvent(`${paused ? 'Paused' : 'Resumed'} (${why})`);
+}
+function nextPage(why) {
+  const r = $('reader');
+  r.scrollBy({ top: r.clientHeight * 0.9, behavior: 'smooth' });
+  logEvent(`Next page (${why})`);
+}
+function logEvent(text) {
+  const li = document.createElement('li');
+  li.textContent = `${new Date().toLocaleTimeString()} — ${text}`;
+  $('eventLog').prepend(li);
+  while ($('eventLog').children.length > 12) $('eventLog').lastChild.remove();
+}
+
+// ---- gesture state machine ----------------------------------------------
+let blinkCount = 0;
+let wasBlinking = false;
+let lastBlinkEndedAt = 0;
+let smileHeldSince = null;
+let smileArmed = true; // must release smile before it can toggle again
+
+function onPacket(p) {
+  // Blink edges: a blink "fires" when the eyes reopen.
+  if (p.blinking === true) wasBlinking = true;
+  if (p.blinking === false && wasBlinking) {
+    wasBlinking = false;
+    blinkCount += 1;
+    $('blinkCount').textContent = blinkCount;
+    const now = performance.now();
+    if (now - lastBlinkEndedAt < 700) { nextPage('double blink'); lastBlinkEndedAt = 0; }
+    else lastBlinkEndedAt = now;
+  }
+  // Smile: HAPPY confidence >= 60 held for 600 ms toggles pause.
+  const happy = p.expression?.happyConfidence ?? 0;
+  if (p.expression) {
+    $('expression').textContent =
+      `${p.expression.top} (${Math.round(p.expression.topConfidence)}%)`;
+  }
+  if (happy >= 60 && smileArmed) {
+    if (smileHeldSince === null) smileHeldSince = performance.now();
+    else if (performance.now() - smileHeldSince >= 600) {
+      setPaused(!paused, 'smile');
+      smileArmed = false;
+      smileHeldSince = null;
+    }
+  } else {
+    smileHeldSince = null;
+    if (happy < 40) smileArmed = true;
+  }
+  // Breathing: faster than ~18/min eases the scroll down to 0.4x.
+  if (p.breathingRate != null) {
+    $('breathRate').textContent = `${p.breathingRate.toFixed(1)} /min`;
+    speedFactor = p.breathingRate > 18 ? 0.4 : 1;
+    $('scrollSpeed').textContent = `${speedFactor.toFixed(1)}×`;
+  }
+  if (p.pulseRate != null) $('pulseRate').textContent = `${Math.round(p.pulseRate)} bpm`;
+  if (p.breathingTrace != null) drawTrace(p.breathingTrace);
+}
+
+// Breathing trace sparkline
+const trace = [];
+function drawTrace(value) {
+  trace.push(value);
+  if (trace.length > 140) trace.shift();
+  const ctx = $('breathCanvas').getContext('2d');
+  const { width, height } = $('breathCanvas');
+  ctx.clearRect(0, 0, width, height);
+  ctx.beginPath();
+  trace.forEach((v, i) => {
+    const x = (i / 139) * width;
+    const y = height / 2 - v * (height / 2 - 8);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = '#0b7285';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+// ---- session wiring ------------------------------------------------------
+function setMode(mode) {
+  const badge = $('modeBadge');
+  if (mode === 'demo') { badge.className = 'badge demo'; badge.textContent = 'DEMO MODE — simulated signals'; }
+  else if (mode.startsWith('live')) { badge.className = 'badge live'; badge.textContent = `LIVE — SmartSpectra (${mode.slice(5)})`; }
+  else { badge.className = 'badge stopped'; badge.textContent = 'STOPPED'; }
+  $('status').textContent = mode;
+}
+
+let events = null;
+async function startSession() {
+  const res = await fetch('/api/start', { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok) { $('status').textContent = `error: ${data.error}`; return; }
+  setMode(data.mode);
+  events = new EventSource('/api/signals');
+  events.addEventListener('packet', (e) => onPacket(JSON.parse(e.data)));
+  events.addEventListener('mode', (e) => setMode(JSON.parse(e.data).mode));
+  events.addEventListener('status', (e) => {
+    const s = JSON.parse(e.data);
+    $('status').textContent = s.hint || s.message || s.kind;
+  });
+}
+
+fetch('/api/mode').then((r) => r.json()).then((m) => {
+  if (!m.hasApiKey) $('demoNote').hidden = false;
+});
+
+$('agreeBtn').addEventListener('click', async () => {
+  $('consent').style.display = 'none';
+  await startSession();
+});
+$('declineBtn').addEventListener('click', () => {
+  $('consent').style.display = 'none';
+  $('status').textContent = 'manual reading (no camera)';
+});
+$('stopBtn').addEventListener('click', async () => {
+  await fetch('/api/stop', { method: 'POST' });
+  events?.close();
+  setMode('stopped');
+  logEvent('Camera/session stopped by user');
+});
+</script>
+</body>
+</html>
